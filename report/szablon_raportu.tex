@@ -1,0 +1,311 @@
+\documentclass[12pt]{article}
+\input{article_style.tex}
+
+\title{Raport projektowy\\Uczenie się ze wzmocnieniem}
+\author{Bartosz Mroczek}
+\date{2026/2027}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Informacje podstawowe}
+
+\begin{center}
+\begin{tabular}{p{0.34\textwidth}p{0.56\textwidth}}
+\toprule
+Element & Informacja \\
+\midrule
+Imię i nazwisko & Bartosz Mroczek \\
+Numer albumu & 177130 \\
+Kierunek/specjalność & EF/AI \\
+Tytuł projektu & Kurier z baterią i bramą: planowanie trasy w~środowisku gridowym z~ograniczoną energią \\
+Link do repozytorium & \url{https://github.com/Bxrtekm/Reinforcment-Learning} \\
+Data oddania & 15.11.2026 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Temat i cel projektu}
+
+\subsection{Opis problemu}
+
+Projekt dotyczy agenta-kuriera poruszającego się po planszy dwuwymiarowej (grid) z~przeszkodami, pułapkami i~ograniczoną baterią. Na planszy znajdują się ściany, pułapki kończące epizod, jednorazowe ogniwa energii, stacje ładowania, brama blokująca dojście do celu oraz pole docelowe. Każdy krok zużywa jedną jednostkę baterii, którą można uzupełnić tylko na stacji ładowania. Brama otwiera się dopiero po zebraniu co najmniej $N$ ogniw spośród $M$ rozmieszczonych na mapie.
+
+Agent musi więc zaplanować trasę tak, aby zebrać wymaganą liczbę ogniw, w~odpowiednim momencie doładować baterię, ominąć pułapki i~dotrzeć do celu. Projekt realizowany jest w~ścieżce podstawowej (środowisko gridowe), a~środowisko zostanie zaimplementowane samodzielnie w~standardzie Gymnasium. Zaplanowano kilka map o~rosnącej trudności: od mapy bez bramy i~z~zapasem energii, po mapę z~ciasną baterią, wymuszającą powroty na stację, oraz mapy generowane losowo do testu uogólniania.
+
+\subsection{Cel agenta}
+
+Celem agenta jest dotarcie do pola docelowego przez otwartą bramę, bez wejścia w~pułapkę, bez wyczerpania baterii i~w~ramach limitu kroków, przy maksymalizacji skumulowanej nagrody w~epizodzie.
+
+Działanie agenta uznaję za skuteczne, gdy jego wyniki są zbliżone do wyników polityki optymalnej wyznaczonej programowaniem dynamicznym (znającej pełny model środowiska) i~wyraźnie lepsze niż wyniki agenta bazowego. Do oceny posłużą następujące miary:
+\begin{itemize}
+    \item odsetek epizodów zakończonych dotarciem do celu,
+    \item średni zwrot (skumulowana nagroda) w~epizodzie,
+    \item średnia długość epizodu,
+    \item zużycie energii i~liczba ładowań na stacjach,
+    \item struktura porażek: pułapka, rozładowanie baterii, przekroczenie limitu kroków,
+    \item stabilność wyniku między powtórzeniami uczenia (różne ziarna losowe).
+\end{itemize}
+
+\subsection{Uzasadnienie zastosowania uczenia się ze wzmocnieniem}
+
+Problem ma naturalną strukturę interakcji agenta ze środowiskiem i~nie sprowadza się do klasyfikacji ani jednorazowej optymalizacji:
+\begin{itemize}
+    \item \textbf{Decyzje sekwencyjne:} agent w~każdym kroku wybiera kierunek ruchu, a~dojście do celu wymaga kilkudziesięciu takich decyzji z~rzędu.
+    \item \textbf{Wpływ na przyszły stan:} ruch zmienia nie tylko położenie, ale też poziom baterii, zbiór zebranych ogniw i~to, czy brama jest otwarta. Te zmiany determinują, które akcje będą możliwe i~opłacalne później.
+    \item \textbf{Wynik długoterminowy:} najbliższa nagroda nie jest najlepszym wyborem. Strategia zachłanna (idź po najbliższe ogniwo) może zakończyć się rozładowaniem lub wejściem w~ślepy zaułek bez stacji ładowania. Agent musi rozstrzygać konflikt: nadłożyć drogi po energię i~ogniwa czy iść prosto do wyjścia. Nagroda za cel pojawia się dopiero na końcu długiej sekwencji ruchów.
+    \item \textbf{Uzasadnienie agenta uczącego się:} nie ma zbioru oznaczonych przykładów, więc nie jest to uczenie nadzorowane. Agent uczy się wyłącznie z~nagród otrzymywanych w~trakcie prób. Programowanie dynamiczne i~BFS wymagają pełnej znajomości modelu środowiska i~posłużą jedynie jako punkt odniesienia (górna granica jakości), natomiast agent RL nie korzysta z~modelu i~w~wariancie DQN może uogólniać na nowe mapy.
+\end{itemize}
+
+\section{Formalizacja problemu RL/MDP}
+
+\subsection{Agent i środowisko}
+
+\textbf{Agent} to kurier sterowany polityką $\pi(a\mid s)$. \textbf{Środowisko} to plansza o~wymiarach $W\times H$ (wstępnie od $8\times8$ do $10\times10$), złożona z~pól opisanych w~tabeli poniżej. Układ planszy jest stały w~obrębie epizodu, a~dynamika środowiska jest deterministyczna.
+
+\begin{center}
+\begin{tabular}{p{0.24\textwidth}p{0.66\textwidth}}
+\toprule
+Pole & Działanie \\
+\midrule
+Puste & Agent może wejść, brak dodatkowych skutków. \\
+Ściana & Nie można wejść; ruch w~ścianę pozostawia agenta w~miejscu. \\
+Pułapka & Wejście kończy epizod porażką. \\
+Ogniwo energii & Zbierane jednorazowo przy wejściu; zwiększa licznik ogniw potrzebnych do otwarcia bramy. \\
+Stacja ładowania & Wejście ustawia baterię na wartość maksymalną $B_{\max}$; może być używana wielokrotnie. \\
+Brama & Zamknięta działa jak ściana; otwiera się po zebraniu co najmniej $N$ ogniw. \\
+Start / cel & Pole początkowe epizodu / pole, którego osiągnięcie kończy epizod sukcesem. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Pojedynczy krok interakcji} ($t \to t+1$) wygląda następująco:
+\begin{enumerate}
+    \item agent obserwuje stan $s_t$ i~wybiera akcję $a_t$ (w~fazie uczenia zgodnie ze strategią $\varepsilon$-zachłanną, w~fazie ewaluacji zachłannie),
+    \item środowisko wyznacza docelowe pole; jeśli jest ono ścianą, leży poza mapą albo jest zamkniętą bramą, agent pozostaje w~miejscu,
+    \item bateria spada o~1; jeśli agent stoi na stacji ładowania, bateria wraca do $B_{\max}$,
+    \item jeśli na polu leży niezebrane ogniwo, zostaje zebrane; gdy liczba zebranych ogniw osiągnie $N$, brama się otwiera,
+    \item środowisko sprawdza warunki końca epizodu (w~kolejności: cel, pułapka, bateria równa 0) i~zwraca $(s_{t+1}, r_t, \text{terminated}, \text{truncated})$.
+\end{enumerate}
+
+\subsection{Stan lub obserwacja}
+
+Środowisko jest w~pełni obserwowalne: agent otrzymuje pełny stan, więc obserwacja jest równa stanowi
+\begin{equation}
+    s = (x,\, y,\, b,\, m),
+\end{equation}
+gdzie $m \in \{0,1\}^M$ jest maską zebranych ogniw. Sama pozycja nie wystarcza, bo to samo pole ma różną wartość w~zależności od poziomu baterii i~tego, co już zebrano. Dopiero rozszerzony stan zapewnia własność Markowa: przyszłość zależy wyłącznie od $s_t$ i~$a_t$. Informacja, czy brama jest otwarta, wynika z~maski ($|m| \ge N$), więc nie jest osobną składową.
+
+\begin{center}
+\begin{tabular}{p{0.30\textwidth}p{0.60\textwidth}}
+\toprule
+Składowa stanu/obserwacji & Znaczenie \\
+\midrule
+$x,\, y$ & Współrzędne agenta na planszy: $x \in \{0,\dots,W-1\}$, $y \in \{0,\dots,H-1\}$. \\
+$b$ & Aktualny poziom baterii, $b \in \{0,\dots,B_{\max}\}$. \\
+$m$ & Maska bitowa zebranych ogniw energii ($M$ bitów); określa też, czy brama jest otwarta. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Dla przykładowych parametrów $8\times8$, $B_{\max}=20$, $M=4$ przestrzeń stanów ma $64 \cdot 21 \cdot 16 = 21\,504$ elementy, co pozwala na zastosowanie Q-learningu tablicowego. Dla DQN stan będzie kodowany jako znormalizowany wektor $(x/(W{-}1),\ y/(H{-}1),\ b/B_{\max},\ m_1,\dots,m_M)$. Układ mapy nie jest składową stanu, więc agent uczy się osobno dla każdej mapy; wyjątkiem będzie eksperyment z~uogólnianiem, w~którym rozważana jest dodatkowa reprezentacja planszy.
+
+\subsection{Akcje}
+
+Zbiór akcji jest dyskretny i~taki sam w~każdym stanie: $\mathcal{A}=\{\text{góra},\text{dół},\text{lewo},\text{prawo}\}$.
+
+\begin{center}
+\begin{tabular}{p{0.30\textwidth}p{0.60\textwidth}}
+\toprule
+Akcja & Opis \\
+\midrule
+0 -- góra & Ruch o~jedno pole w~górę ($y \to y-1$). \\
+1 -- dół & Ruch o~jedno pole w~dół ($y \to y+1$). \\
+2 -- lewo & Ruch o~jedno pole w~lewo ($x \to x-1$). \\
+3 -- prawo & Ruch o~jedno pole w~prawo ($x \to x+1$). \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Nie stosuję maskowania akcji. Ruch w~ścianę, poza mapę lub w~zamkniętą bramę jest dozwolony technicznie, ale nie zmienia pozycji, a~agent ponosi normalny koszt kroku i~energii. Dzięki temu agent sam uczy się unikać bezproduktywnych ruchów. Indeks akcji spoza zbioru $\{0,1,2,3\}$ jest błędem programu i~zgłaszany jest jako wyjątek. W~razie potrzeby po testach można dodać akcję „czekaj”.
+
+\subsection{Funkcja nagrody}
+
+\begin{equation}
+    r_t = -0{,}01 \;+\; 1\cdot\mathbf{1}_{\text{ogniwo}} \;+\; 2\cdot\mathbf{1}_{\text{brama}} \;+\; 10\cdot\mathbf{1}_{\text{cel}} \;-\; 10\cdot\mathbf{1}_{\text{porażka}},
+\end{equation}
+gdzie $\mathbf{1}_{\text{ogniwo}}$ oznacza zebranie ogniwa w~kroku $t$, $\mathbf{1}_{\text{brama}}$ otwarcie bramy w~kroku $t$ (jednorazowo), $\mathbf{1}_{\text{cel}}$ dotarcie do celu, a~$\mathbf{1}_{\text{porażka}}$ wejście w~pułapkę lub rozładowanie baterii. Współczynnik dyskontowania wstępnie $\gamma = 0{,}99$.
+
+Uzasadnienie wartości:
+\begin{itemize}
+    \item \textbf{Kara za krok ($-0{,}01$):} lekko premiuje krótsze trasy. Jest mała, aby nie dominować nad pozostałymi składnikami: przy limicie 200 kroków łączny koszt kroków wynosi co najwyżej $2$, czyli mniej niż nagroda za cel.
+    \item \textbf{Ogniwo ($+1$):} nagroda pośrednia, która daje agentowi sygnał w~trakcie epizodu, a~nie dopiero na jego końcu. Ogniwa są jednorazowe, więc nie da się wielokrotnie zbierać tej samej nagrody.
+    \item \textbf{Otwarcie bramy ($+2$):} nagroda za kamień milowy, wzmacniająca sygnał o~strukturze zadania; przyznawana jeden raz.
+    \item \textbf{Cel ($+10$):} dominująca nagroda, większa od sumy nagród pośrednich ($M\cdot 1 + 2 = 6$ dla $M=4$), aby dotarcie do celu zawsze było opłacalniejsze niż samo zbieranie ogniw.
+    \item \textbf{Pułapka lub rozładowanie ($-10$):} kara symetryczna do nagrody za cel, wyraźnie gorsza niż jakikolwiek wynik pośredni.
+\end{itemize}
+
+Ograniczenia twarde to ściany, zamknięta brama oraz limit baterii (jej wyczerpanie kończy epizod). Ograniczeniem miękkim jest kara za krok. Wstępnie dostrzegam jedno ryzyko niepożądanego zachowania: skoro przekroczenie limitu kroków kosztuje najwyżej około $-2$, a~pułapka $-10$, agent może uznać bezpieczne krążenie po mapie za bardziej opłacalne niż droga do celu prowadząca obok pułapek. Zostanie to sprawdzone w~testach, a~w~razie potrzeby wprowadzę karę za przekroczenie limitu kroków. Jako wariant eksperymentalny planuję również potencjałowy shaping nagrody (np. potencjał oparty na odległości do najbliższego niezebranego ogniwa lub celu) i~porównanie go z~wersją bez shapingu.
+
+\subsection{Warunki zakończenia epizodu}
+
+Epizod kończy się w~jednej z~następujących sytuacji (sprawdzane w~podanej kolejności):
+\begin{itemize}
+    \item \textbf{sukces:} agent wchodzi na pole celu (\textit{terminated}),
+    \item \textbf{porażka -- pułapka:} agent wchodzi na pole pułapki (\textit{terminated}),
+    \item \textbf{porażka -- rozładowanie:} bateria spada do 0 poza stacją ładowania i~poza celem (\textit{terminated}),
+    \item \textbf{limit kroków:} przekroczenie $T_{\max}=200$ kroków (\textit{truncated}, bez dodatkowej kary w~podstawowej wersji nagrody).
+\end{itemize}
+Rozróżnienie \textit{terminated}/\textit{truncated} jest istotne dla algorytmów uczących się: przerwanie z~powodu limitu czasu nie jest stanem terminalnym i~nie powinno obcinać wartości następnego stanu przy aktualizacji.
+
+\subsection{Założenia i ograniczenia środowiska}
+
+\begin{itemize}
+    \item Środowisko jest deterministyczne, w~pełni obserwowalne i~dyskretne. Brak jest zdarzeń losowych i~ruchomych przeszkód w~wersji podstawowej.
+    \item Zużycie energii jest stałe (1 jednostka na krok) i~nie zależy od akcji ani od pola. Ruch bez efektu (ściana) również zużywa energię.
+    \item Liczba ogniw $M$ jest niewielka (wstępnie $M=4$), co utrzymuje rozmiar tablicy Q w~granicach kilkudziesięciu tysięcy stanów.
+    \item Tablica Q nie uogólnia między mapami: dla każdej mapy uczony jest osobny agent. Uogólnianie badane jest tylko w~wariancie DQN.
+    \item W~środowisku działa jeden agent; nie uwzględniono innych agentów, przeszkód dynamicznych ani szumu w~ruchu.
+\end{itemize}
+
+Elementy formalizacji, które mogą wymagać korekty po pierwszych testach:
+\begin{itemize}
+    \item wartości nagród i~kar oraz ewentualna kara za przekroczenie limitu kroków i~za ruch w~ścianę,
+    \item parametry środowiska: rozmiar mapy, $B_{\max}$, $N$ i~$M$, limit kroków $T_{\max}$,
+    \item dodanie akcji „czekaj” lub maskowania niedozwolonych akcji,
+    \item współczynnik $\gamma$ oraz definicja potencjału w~wariancie z~shapingiem,
+    \item reprezentacja obserwacji dla DQN (wektor czy plansza kanałowa).
+\end{itemize}
+
+\section{Implementacja}
+
+\subsection{Struktura repozytorium}
+
+Należy krótko opisać strukturę repozytorium i najważniejsze pliki projektu.
+
+\begin{verbatim}
+repozytorium/
+|-- src/
+|-- experiments/
+|-- report/
+|-- results/
+`-- README.md
+\end{verbatim}
+
+\subsection{Środowisko}
+
+Należy opisać sposób implementacji środowiska, w szczególności funkcje inicjalizacji epizodu oraz wykonania kroku środowiska.
+
+\subsection{Agent bazowy}
+
+Należy opisać agenta losowego, heurystycznego albo inny baseline wykorzystany do porównania z agentem uczącym się.
+
+\subsection{Agent uczący się}
+
+Należy opisać zastosowany algorytm RL lub DRL, jego parametry oraz sposób implementacji. W przypadku Q-tab należy opisać reprezentację tablicy wartości. W przypadku DRL należy opisać wejścia modelu, wyjścia modelu, architekturę oraz sposób uczenia.
+
+\section{Plan eksperymentów}
+
+Należy opisać eksperymenty zaplanowane w celu oceny działania agenta.
+
+\begin{center}
+\begin{tabular}{p{0.24\textwidth}p{0.30\textwidth}p{0.30\textwidth}}
+\toprule
+Eksperyment & Co jest zmieniane? & Co jest mierzone? \\
+\midrule
+E1 & Do uzupełnienia & Do uzupełnienia \\
+E2 & Do uzupełnienia & Do uzupełnienia \\
+E3 & Do uzupełnienia & Do uzupełnienia \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+W tej sekcji należy wskazać:
+\begin{itemize}
+    \item liczbę epizodów uczenia,
+    \item liczbę powtórzeń eksperymentu albo uzasadnienie braku powtórzeń,
+    \item parametry uczenia,
+    \item metryki oceny,
+    \item warianty środowiska, map lub funkcji nagrody,
+    \item sposób porównania z agentem bazowym.
+\end{itemize}
+
+\section{Wyniki}
+
+W tej sekcji należy przedstawić wyniki eksperymentów. Wyniki powinny być pokazane w postaci tabel, wykresów lub czytelnych zestawień.
+
+\begin{center}
+\begin{tabular}{p{0.28\textwidth}p{0.20\textwidth}p{0.20\textwidth}p{0.20\textwidth}}
+\toprule
+Wariant & Średni zwrot & Skuteczność & Długość epizodu \\
+\midrule
+Agent bazowy & Do uzupełnienia & Do uzupełnienia & Do uzupełnienia \\
+Agent RL/DRL & Do uzupełnienia & Do uzupełnienia & Do uzupełnienia \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[h]
+    \centering
+    \fbox{\parbox{0.82\textwidth}{\centering Miejsce na wykres procesu uczenia}}
+    \caption{Przykładowy wykres procesu uczenia agenta.}
+\end{figure}
+
+\section{Analiza i wnioski}
+
+Należy zinterpretować wyniki. W tej części należy odpowiedzieć m.in. na pytania:
+\begin{itemize}
+    \item Czy agent uczący się działa lepiej niż agent bazowy?
+    \item Jak zmieniało się zachowanie agenta w trakcie uczenia?
+    \item Które elementy środowiska były najtrudniejsze?
+    \item Czy funkcja nagrody prowadziła do oczekiwanego zachowania?
+    \item Czy wystąpiły przypadki niepożądanego zachowania agenta?
+    \item Jakie są najważniejsze ograniczenia rozwiązania?
+\end{itemize}
+
+\section{Instrukcja uruchomienia}
+
+Należy opisać sposób uruchomienia projektu od czystego repozytorium. Przykładowo:
+
+\begin{verbatim}
+git clone https://github.com/...
+cd nazwa-repozytorium
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python src/main.py
+\end{verbatim}
+
+Należy również wskazać, jak odtworzyć eksperymenty oraz gdzie zapisywane są wyniki.
+
+\section{Wsparcie AI}
+
+W tej sekcji należy obowiązkowo opisać wykorzystanie narzędzi sztucznej inteligencji. Jeżeli student nie korzystał z takich narzędzi, należy wpisać jednoznaczną informację, że nie korzystano ze wsparcia AI.
+
+\begin{center}
+\begin{tabular}{p{0.13\textwidth}p{0.19\textwidth}p{0.21\textwidth}p{0.27\textwidth}}
+\toprule
+Data & Narzędzie/model & Cel użycia & Transkrypt / link / zakres \\
+\midrule
+Do uzupełnienia & Do uzupełnienia & Do uzupełnienia & Do uzupełnienia \\
+Do uzupełnienia & Do uzupełnienia & Do uzupełnienia & Do uzupełnienia \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Należy zapisać transkrypty rozmów z modelami AI wraz z datą oraz nazwą modelu. Jeżeli rozmowa odbywała się poza narzędziami programistycznymi, należy dodatkowo udostępnić całą rozmowę poprzez link, o ile użyte narzędzie umożliwia takie udostępnienie.
+
+Student powinien także wyjaśnić, które elementy wygenerowane lub zasugerowane przez AI zostały samodzielnie sprawdzone, zmodyfikowane albo odrzucone.
+
+\section{Literatura}
+
+W tej sekcji należy wskazać wykorzystane źródła: książki, artykuły naukowe, dokumentację bibliotek, materiały wykładowe oraz inne źródła użyte podczas pracy nad projektem.
+
+\begin{thebibliography}{9}
+\bibitem{sutton_barto}
+R. S. Sutton, A. G. Barto, \textit{Reinforcement Learning: An Introduction}, 2nd ed., MIT Press, 2018.
+\end{thebibliography}
+
+\end{document}
