@@ -206,24 +206,62 @@ Elementy formalizacji, które mogą wymagać korekty po pierwszych testach:
 
 \subsection{Struktura repozytorium}
 
-Należy krótko opisać strukturę repozytorium i najważniejsze pliki projektu.
+Kod zorganizowany jest jako pakiet Pythona \texttt{courier} w~katalogu \texttt{src/}, instalowany w~trybie edytowalnym (\texttt{pip install -e .}), dzięki czemu testy i~skrypty eksperymentów importują go bez ręcznego ustawiania ścieżek.
 
 \begin{verbatim}
 repozytorium/
-|-- src/
+|-- src/courier/
+|   |-- env.py            srodowisko CourierEnv (Gymnasium)
+|   |-- maps.py           mapy i ich parametry (MapSpec)
+|   |-- evaluation.py     petla epizodu, ewaluacja, zapis CSV
+|   `-- agents/
+|       |-- base.py           interfejs agenta
+|       `-- agent_random.py   agent losowy
+|-- tests/
+|   |-- test_env.py         specyfikacje map, tworzenie srodowiska
+|   |-- test_parser.py      parser mapy i walidacja
+|   |-- test_step.py        reset, step, transition, przypadki brzegowe
+|   |-- test_render.py      renderowanie planszy
+|   |-- test_evaluation.py  petla epizodu, ewaluacja, agent losowy
+|   `-- test_experiments.py skrypt ewaluacji agentow bazowych
 |-- experiments/
-|-- report/
-|-- results/
+|   `-- evaluate_baselines.py  ewaluacja agentow bazowych
+|-- results/            wyniki eksperymentow (CSV)
+|-- report/             niniejszy raport (LaTeX)
+|-- requirements.txt    wymagane biblioteki
+|-- pyproject.toml      definicja pakietu
 `-- README.md
 \end{verbatim}
 
 \subsection{Środowisko}
 
-Należy opisać sposób implementacji środowiska, w szczególności funkcje inicjalizacji epizodu oraz wykonania kroku środowiska.
+Środowisko zaimplementowano jako klasę \texttt{CourierEnv} dziedziczącą po \texttt{gymnasium.Env}, zgodnie z~interfejsem biblioteki Gymnasium. Poprawność interfejsu sprawdzana jest narzędziem \texttt{gymnasium.utils.env\_checker.check\_env}.
+
+\paragraph{Mapy i parametry.} Każda mapa opisana jest niezmienną strukturą \texttt{MapSpec} (\texttt{maps.py}) zawierającą nazwę, wiersze mapy oraz parametry $N$, $B_{\max}$ i~$T_{\max}$ (pola \texttt{cells\_required}, \texttt{battery\_max}, \texttt{max\_steps}). Wszystkie mapy zebrane są w~słowniku \texttt{MAPS}, a~środowisko tworzone jest metodą \texttt{CourierEnv.from\_spec(spec)}. Parametry mapy mają więc jedno źródło w~kodzie, zgodne z~tabelą map w~rozdziale~2. Wartości nagród przechowywane są w~osobnej strukturze \texttt{Rewards}, co pozwala podmieniać je w~eksperymentach bez zmiany kodu środowiska.
+
+\paragraph{Wczytanie mapy.} Konstruktor środowiska przechodzi po polach mapy wiersz po wierszu (po $y$, a~w~wierszu po $x$) i~zapamiętuje pozycje startu, celu, bramy oraz ogniw. Ogniwa numerowane są w~kolejności odczytu, a~numer ogniwa jest numerem jego bitu w~masce stanu. Mapa jest odrzucana (wyjątek \texttt{ValueError}), gdy: jest pusta lub nieprostokątna, zawiera nieznany znak, nie ma dokładnie jednego startu i~jednego celu, ma więcej niż jedną bramę albo parametr $N$ jest niezgodny z~regułą bramy ($N=0$ bez bramy, $1 \le N \le M$ z~bramą).
+
+\paragraph{Stan i obserwacja.} Stan wewnętrzny to krotka $(x, y, b, m)$, w~której maska $m$ jest liczbą całkowitą (bit $i$ oznacza zebranie ogniwa $i$). Obserwacja zwracana agentowi to wektor $[x, y, b, m_0, \dots, m_{M-1}]$ z~przestrzeni \texttt{MultiDiscrete}$([W, H, B_{\max}{+}1, 2, \dots, 2])$.
+
+\paragraph{Inicjalizacja epizodu.} Metoda \texttt{reset()} ustawia agenta na polu startowym z~pełną baterią i~pustą maską, zeruje liczniki kroków i~ładowań, a~następnie zwraca obserwację i~słownik \texttt{info}. Ponieważ środowisko jest deterministyczne, ziarno losowe przekazywane do \texttt{reset()} nie wpływa na przebieg epizodu; jest przyjmowane dla zgodności z~interfejsem Gymnasium.
+
+\paragraph{Model przejść.} Logika pojedynczego kroku znajduje się w~metodzie \texttt{transition(state, action)}, która dla podanego stanu i~akcji zwraca nowy stan, nagrodę, informację o~zakończeniu, wynik epizodu (\texttt{goal}, \texttt{trap}, \texttt{battery}) oraz listę zdarzeń (\texttt{bump}, \texttt{cell}, \texttt{gate}, \texttt{charge}). Metoda realizuje kolejność opisaną w~rozdziale~2: ruch (z~blokadą przez ściany, krawędź mapy i~zamkniętą bramę), zużycie energii, zebranie ogniwa i~ewentualne otwarcie bramy, ładowanie na stacji oraz sprawdzenie warunków końca epizodu. Kolejność zebrania ogniwa i~ładowania jest zamieniona względem opisu, ale nie ma to wpływu na wynik, ponieważ pole nie może być jednocześnie ogniwem i~stacją. Metoda jest czystą funkcją: nie odczytuje ani nie zmienia stanu obiektu środowiska. Dzięki temu ten sam model przejść posłuży agentowi wykorzystującemu programowanie dynamiczne, bez osobnej implementacji dynamiki.
+
+\paragraph{Wykonanie kroku.} Metoda \texttt{step(action)} wywołuje \texttt{transition()} dla bieżącego stanu, aktualizuje liczniki kroków i~ładowań, a~następnie sprawdza limit $T_{\max}$. Przekroczenie limitu ustawia flagę \textit{truncated} (tylko wtedy, gdy epizod nie zakończył się w~tym samym kroku) i~dolicza karę za przekroczenie limitu z~\texttt{Rewards} (w~wersji podstawowej równą 0). Metoda zwraca piątkę $(o_{t+1}, r_t, \text{terminated}, \text{truncated}, \text{info})$, gdzie \texttt{info} zawiera m.in. liczbę kroków, liczbę ładowań, liczbę zebranych ogniw, stan bramy, wynik epizodu i~zdarzenia z~danego kroku. Informacje te posłużą do wyznaczania miar jakości opisanych w~rozdziale~2, w~tym struktury porażek.
+
+\paragraph{Testy.} Poprawność środowiska weryfikuje zestaw testów jednostkowych (\texttt{pytest}). Obejmują one walidację map, przebieg tras wyznaczonych ręcznie w~rozdziale~2 (zwroty $13{,}87$, $10{,}93$ i~$9{,}92$), przypadki brzegowe (ruch w~ścianę i~poza mapę, zamknięta brama, jednorazowe zebranie ogniwa i~jednorazowa premia za bramę, rozładowanie, dojście do celu z~ostatnią jednostką energii, pułapka, limit kroków) oraz czystość i~determinizm metody \texttt{transition()}.
+
+\paragraph{Ewaluacja.} Moduł \texttt{evaluation.py} zawiera wspólną dla wszystkich agentów pętlę epizodu \texttt{run\_episode(env, agent, train)}. Funkcja resetuje środowisko i~agenta, a~następnie do zakończenia epizodu pobiera akcję \texttt{agent.act(obs, greedy)}, wykonuje krok środowiska i~sumuje nagrody. W~trybie uczenia (\texttt{train=True}) agent wybiera akcje z~eksploracją (\texttt{greedy=False}) i~po każdym kroku otrzymuje przejście $(o_t, a_t, r_t, o_{t+1})$ wraz z~osobnymi flagami \textit{terminated} i~\textit{truncated}, co pozwoli poprawnie traktować obcięcie epizodu przy aktualizacji wartości. W~trybie ewaluacji agent działa zachłannie i~nie jest aktualizowany. Wynikiem epizodu jest rekord z~polami: zwrot, długość, wynik (\texttt{goal}, \texttt{trap}, \texttt{battery}, \texttt{timeout}), liczba zebranych ogniw, stan bramy, liczba ładowań i~bateria końcowa. Funkcja \texttt{evaluate} rozgrywa zadaną liczbę epizodów, \texttt{summarize} wyznacza z~nich skuteczność, średni zwrot z~odchyleniem standardowym, średnią długość, średnie liczby ładowań i~ogniw oraz liczbę epizodów zakończonych każdym z~czterech wyników, a~\texttt{save\_csv} zapisuje rekordy do pliku CSV.
 
 \subsection{Agent bazowy}
 
-Należy opisać agenta losowego, heurystycznego albo inny baseline wykorzystany do porównania z agentem uczącym się.
+Wszyscy agenci dziedziczą po klasie \texttt{Agent} zdefiniowanej w~pliku \texttt{agents/base.py}. Klasa ma metody \texttt{act(obs, greedy)}, \texttt{update(\dots)} i~\texttt{reset()}. Dwie ostatnie w~klasie bazowej nic nie robią, więc agenci nieuczący się implementują tylko \texttt{act}.
+
+\paragraph{Agent losowy.} Agent losowy (\texttt{RandomAgent}) w~każdym kroku wybiera jedną z~czterech akcji z~rozkładem jednostajnym, niezależnie od obserwacji. Korzysta z~własnego generatora \texttt{numpy.random.default\_rng(seed)}, dzięki czemu przebieg dla danego ziarna jest powtarzalny. Agent wyznacza dolną granicę jakości: pokazuje, jaki wynik daje brak jakiejkolwiek strategii i~jak często poszczególne przyczyny porażki pojawiają się przy przypadkowym ruchu.
+
+\paragraph{Protokół ewaluacji.} Skrypt \texttt{experiments/evaluate\_baselines.py} ocenia agenta na mapach \texttt{test} i~\texttt{easy} dla pięciu ziaren (0--4), po 200 epizodów na ziarno. Dla każdego ziarna tworzone jest nowe środowisko i~nowy agent, więc przebiegi są od siebie niezależne. Wyniki zapisywane są do \texttt{results/baseline\_episodes.csv} (wiersz na epizod) oraz \texttt{results/baseline\_summary.csv} (wiersz na parę mapa--ziarno), z~kolumnami \texttt{map}, \texttt{agent} i~\texttt{seed} identyfikującymi przebieg.
+
+\paragraph{Planowane agenty bazowe.} Do porównania przewidziano jeszcze dwa punkty odniesienia: agenta zachłannego, który zmierza najkrótszą drogą do najbliższego celu pośredniego (ogniwa, stacji lub celu) bez planowania zużycia energii, oraz rozwiązanie optymalne wyznaczone programowaniem dynamicznym (iteracja wartości) na modelu \texttt{transition()}. Agent losowy wyznacza dolną granicę, a~rozwiązanie optymalne górną granicę, między którymi oceniany będzie agent uczący się.
 
 \subsection{Agent uczący się}
 
@@ -264,11 +302,27 @@ W tej sekcji należy przedstawić wyniki eksperymentów. Wyniki powinny być pok
 \toprule
 Wariant & Średni zwrot & Skuteczność & Długość epizodu \\
 \midrule
-Agent bazowy & Do uzupełnienia & Do uzupełnienia & Do uzupełnienia \\
+Agent losowy, \texttt{test} & $-10{,}07 \pm 0{,}04$ & $0{,}000 \pm 0{,}000$ & $10{,}1 \pm 0{,}1$ \\
+Agent losowy, \texttt{easy} & $-9{,}59 \pm 0{,}04$ & $0{,}001 \pm 0{,}002$ & $8{,}0 \pm 0{,}1$ \\
 Agent RL/DRL & Do uzupełnienia & Do uzupełnienia & Do uzupełnienia \\
 \bottomrule
 \end{tabular}
 \end{center}
+
+\paragraph{Agent losowy.} Wartości w~tabeli to średnia $\pm$ odchylenie standardowe między pięcioma ziarnami (po 200 epizodów). Agent losowy praktycznie nie osiąga celu: na mapie \texttt{test} nie dotarł do niego w~żadnym z~1000 epizodów, a~na mapie \texttt{easy} tylko raz. Struktura porażek (łącznie dla 1000 epizodów na mapę) jest następująca:
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+Mapa & \texttt{goal} & \texttt{trap} & \texttt{battery} & \texttt{timeout} \\
+\midrule
+\texttt{test} & 0 & 0 & 997 & 3 \\
+\texttt{easy} & 1 & 44 & 955 & 0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Dominującą przyczyną porażki jest rozładowanie baterii: przy losowym ruchu agent wraca na już odwiedzone pola i~wyczerpuje energię, zanim dotrze do celu oddalonego o~7 (\texttt{easy}) lub 8 (\texttt{test}) kroków. Na mapie \texttt{easy} około 4\,\% epizodów kończy się w~pułapce, a~agent zbiera średnio 0,47 ogniwa. Pojedyncze przekroczenia limitu kroków na mapie \texttt{test} wynikają z~przypadkowego doładowania na stacji (średnio 0,06 ładowania na epizod). Średni zwrot około $-10$ odpowiada karze za porażkę powiększonej o~koszt kroków. Wyniki potwierdzają, że zadanie wymaga celowego planowania trasy i~stanowią punkt odniesienia dla agenta uczącego się.
 
 \begin{figure}[h]
     \centering
@@ -290,18 +344,38 @@ Należy zinterpretować wyniki. W tej części należy odpowiedzieć m.in. na py
 
 \section{Instrukcja uruchomienia}
 
-Należy opisać sposób uruchomienia projektu od czystego repozytorium. Przykładowo:
+Projekt wymaga Pythona w~wersji 3.10 lub nowszej. Uruchomienie od czystego repozytorium (Windows; w~systemach Linux i~macOS środowisko aktywuje się poleceniem \texttt{source .venv/bin/activate}):
 
 \begin{verbatim}
-git clone https://github.com/...
-cd nazwa-repozytorium
+git clone https://github.com/Bxrtekm/Reinforcment-Learning.git
+cd Reinforcment-Learning
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python src/main.py
+pip install -e .
+pytest
 \end{verbatim}
 
-Należy również wskazać, jak odtworzyć eksperymenty oraz gdzie zapisywane są wyniki.
+Polecenie \texttt{pip install -e .} instaluje pakiet \texttt{courier} z~katalogu \texttt{src/}; bez niego importy w~testach i~skryptach nie zadziałają. Polecenie \texttt{pytest} uruchamia testy środowiska. Procedura została sprawdzona na świeżym klonie repozytorium (Python~3.11).
+
+Przykład utworzenia środowiska i~wykonania kroku:
+
+\begin{verbatim}
+from courier.env import CourierEnv
+from courier.maps import MAPS
+
+env = CourierEnv.from_spec(MAPS["easy"])
+obs, info = env.reset(seed=0)
+obs, reward, terminated, truncated, info = env.step(3)
+\end{verbatim}
+
+Ewaluację agentów bazowych uruchamia polecenie (z~katalogu projektu, przy aktywnym środowisku wirtualnym):
+
+\begin{verbatim}
+python experiments/evaluate_baselines.py
+\end{verbatim}
+
+Skrypt wypisuje skuteczność i~średni zwrot dla każdej pary mapa--ziarno oraz zapisuje pliki \texttt{baseline\_episodes.csv} i~\texttt{baseline\_summary.csv} w~katalogu \texttt{results/}. Liczba epizodów, ziarna i~mapy są stałymi na początku skryptu. Dla tych samych ustawień skrypt daje identyczne wyniki. Skrypty pozostałych eksperymentów zostaną dodane do katalogu \texttt{experiments/} wraz z~agentem uczącym się.
 
 \section{Wsparcie AI}
 

@@ -29,13 +29,77 @@ w odpowiednim momencie się doładować, ominąć pułapki i dotrzeć do celu.
 - Eksperymenty: warianty nagrody (z shapingiem i bez), hiperparametry, uogólnianie na losowe mapy
 
 ## Struktura repozytorium
-- `src/` kod środowiska i agentów
-- `experiments/` skrypty eksperymentów
-- `results/` wyniki
-- `report/` sprawozdanie w LaTeX-u
+```
+src/courier/
+  env.py          środowisko CourierEnv (Gymnasium): parser mapy, transition, reset, step, render
+  maps.py         mapy i ich parametry (MapSpec)
+  evaluation.py   pętla epizodu (run_episode), evaluate, summarize, save_csv
+  agents/
+    base.py           interfejs agenta: act, update, reset
+    agent_random.py   agent losowy (baseline)
+experiments/
+  evaluate_baselines.py   ewaluacja agentów bazowych na wszystkich mapach i ziarnach
+results/
+  baseline_episodes.csv   wynik każdego epizodu
+  baseline_summary.csv    podsumowanie dla każdej pary mapa × ziarno
+tests/
+  test_env.py          specyfikacje map, CourierEnv.from_spec
+  test_parser.py       parser mapy i jego walidacja
+  test_step.py         reset, step, transition, przypadki brzegowe
+  test_render.py       renderowanie planszy (ansi, human)
+  test_evaluation.py   run_episode, evaluate, summarize, save_csv, agent losowy
+  test_experiments.py  skrypt evaluate_baselines.py
+report/           sprawozdanie w LaTeX-u
+```
 
 ## Uruchomienie
-Instrukcja zostanie uzupełniona po implementacji środowiska.
+Wymagany Python 3.10 lub nowszy.
+
+```
+git clone https://github.com/Bxrtekm/Reinforcment-Learning.git
+cd Reinforcment-Learning
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # Linux / macOS
+pip install -r requirements.txt
+pip install -e .
+```
+
+Krok `pip install -e .` instaluje pakiet `courier` z katalogu `src/` w trybie
+edytowalnym; bez niego importy `courier.*` (w testach i skryptach) nie zadziałają.
+
+Testy:
+```
+pytest
+```
+
+Przykład użycia środowiska:
+```python
+from courier.env import CourierEnv
+from courier.maps import MAPS
+
+env = CourierEnv.from_spec(MAPS["easy"])   # parametry N, B_max, T_max z MapSpec
+obs, info = env.reset(seed=0)               # obs = [x, y, bateria, bity ogniw...]
+obs, reward, terminated, truncated, info = env.step(3)   # 0 góra, 1 dół, 2 lewo, 3 prawo
+print(info["outcome"], info["events"])
+```
+
+Ewaluacja agentów bazowych (wyniki trafiają do `results/`):
+```
+python experiments/evaluate_baselines.py
+```
+Skrypt uruchamia agenta losowego na mapach `test` i `easy` dla ziaren 0–4,
+po 200 epizodów na ziarno. Ustawienia są stałymi na początku skryptu.
+
+## Wyniki bazowe
+Agent losowy, 5 ziaren × 200 epizodów (średnia ± odchylenie std między ziarnami):
+
+| Mapa | Skuteczność | Średni zwrot | Średnia długość | goal / trap / battery / timeout |
+|------|-------------|--------------|-----------------|---------------------------------|
+| `test` | 0,000 ± 0,000 | −10,07 ± 0,04 | 10,1 ± 0,1 | 0 / 0 / 997 / 3 |
+| `easy` | 0,001 ± 0,002 | −9,59 ± 0,04 | 8,0 ± 0,1 | 1 / 44 / 955 / 0 |
 
 ## Status
-Etap E1: temat i formalizacja problemu (parametry map `test` i `easy` ustalone). Następny krok: parser mapy i środowisko Gymnasium.
+Etap E2: środowisko zaimplementowane i przetestowane, agent losowy oceniony,
+wyniki bazowe zapisane w `results/`. W przygotowaniu: agenci bazowi zachłanny
+i z programowania dynamicznego oraz plan eksperymentów.
