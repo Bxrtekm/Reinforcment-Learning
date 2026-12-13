@@ -63,7 +63,7 @@ Problem ma naturalną strukturę interakcji agenta ze środowiskiem i~nie sprowa
 
 \subsection{Agent i środowisko}
 
-\textbf{Agent} to kurier sterowany polityką $\pi(a\mid s)$. \textbf{Środowisko} to plansza o~wymiarach $W\times H$ (wstępnie od $8\times8$ do $10\times10$), złożona z~pól opisanych w~tabeli poniżej. Układ planszy jest stały w~obrębie epizodu, a~dynamika środowiska jest deterministyczna.
+\textbf{Agent} to kurier sterowany polityką $\pi(a\mid s)$. \textbf{Środowisko} to plansza o~wymiarach $W\times H$ (obecne mapy mają od $7\times5$ do $9\times7$ pól, łącznie z~obramowaniem ze ścian), złożona z~pól opisanych w~tabeli poniżej. Układ planszy jest stały w~obrębie epizodu, a~dynamika środowiska jest deterministyczna.
 
 \begin{center}
 \begin{tabular}{p{0.24\textwidth}p{0.66\textwidth}}
@@ -89,6 +89,28 @@ Start / cel & Pole początkowe epizodu / pole, którego osiągnięcie kończy ep
     \item jeśli na polu leży niezebrane ogniwo, zostaje zebrane; gdy liczba zebranych ogniw osiągnie $N$, brama się otwiera,
     \item środowisko sprawdza warunki końca epizodu (w~kolejności: cel, pułapka, bateria równa 0) i~zwraca $(s_{t+1}, r_t, \text{terminated}, \text{truncated})$.
 \end{enumerate}
+
+\textbf{Mapy.} Mapy zapisane są jako listy napisów (\texttt{src/courier/maps.py}) z~legendą: \texttt{\#} ściana, \texttt{.} wolne pole, \texttt{S} start, \texttt{E} ogniwo, \texttt{D} stacja ładowania, \texttt{T} pułapka, \texttt{G} brama, \texttt{X} cel. Współrzędne liczone są od lewego górnego rogu: $x$ rośnie w~prawo, $y$ w~dół. Gdy na mapie nie ma bramy, przyjmuję $N=0$, czyli brama jest traktowana jako otwarta od początku epizodu.
+
+\begin{center}
+\begin{tabular}{p{0.09\textwidth}p{0.09\textwidth}p{0.04\textwidth}p{0.04\textwidth}p{0.06\textwidth}p{0.06\textwidth}p{0.42\textwidth}}
+\toprule
+Mapa & Rozmiar & $M$ & $N$ & $B_{\max}$ & $T_{\max}$ & Rola \\
+\midrule
+\texttt{test} & $7\times5$ & 0 & 0 & 10 & 30 & Mapa kontrolna do sprawdzenia poprawności środowiska i~uczenia; bez ogniw i~bramy, ze stacją ładowania w~bocznej odnodze. \\
+\texttt{easy} & $9\times7$ & 3 & 2 & 8 & 60 & Pierwsza mapa z~pełną mechaniką; brama nie jest jedyną drogą do celu. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Na mapie \texttt{test} najkrótsza droga ze startu do celu ma 8 kroków, a~trasa z~odwiedzeniem stacji ładowania 12 kroków. Przy $B_{\max}=10$ bezpośrednia droga zostawia 2 kroki zapasu, więc stacja nie jest potrzebna. Mapa sprawdza, czy agent uczy się dochodzić do celu i~nie zbacza niepotrzebnie do stacji. Zwrot optymalny wynosi $10 - 8\cdot0{,}01 = 9{,}92$.
+
+Na mapie \texttt{easy} cel można osiągnąć na dwa sposoby:
+\begin{itemize}
+    \item \textbf{objazd przez lewy korytarz} (7 kroków): agent zbiera po drodze ogniwo $(1,3)$, przechodzi obok pułapki $(3,3)$ i~omija bramę; zwrot $1 + 10 - 7\cdot0{,}01 = 10{,}93$,
+    \item \textbf{trasa przez bramę} (13 kroków): ogniwo $(4,1)$, stacja ładowania $(7,1)$, ogniwo $(7,3)$, brama i~cel; zwrot $1 + 1 + 2 + 10 - 13\cdot0{,}01 = 13{,}87$.
+\end{itemize}
+Przy $B_{\max}=8$ trasa przez bramę jest wykonalna tylko z~doładowaniem na stacji (bez niego bateria wyczerpuje się przed celem). Zebranie wszystkich trzech ogniw przy tej pojemności baterii prowadzi do rozładowania, ponieważ dolny korytarz jest przedzielony polem celu. Przy przyjętej funkcji nagrody dłuższa trasa przez bramę jest więc korzystniejsza od najkrótszej, a~mapa sprawdza, czy agent nauczy się rezygnować z~najkrótszej drogi na rzecz nagród pośrednich. Powyższe wyliczenia zostaną zweryfikowane programowaniem dynamicznym.
 
 \subsection{Stan lub obserwacja}
 
@@ -140,14 +162,14 @@ gdzie $\mathbf{1}_{\text{ogniwo}}$ oznacza zebranie ogniwa w~kroku $t$, $\mathbf
 
 Uzasadnienie wartości:
 \begin{itemize}
-    \item \textbf{Kara za krok ($-0{,}01$):} lekko premiuje krótsze trasy. Jest mała, aby nie dominować nad pozostałymi składnikami: przy limicie 200 kroków łączny koszt kroków wynosi co najwyżej $2$, czyli mniej niż nagroda za cel.
+    \item \textbf{Kara za krok ($-0{,}01$):} lekko premiuje krótsze trasy. Jest mała, aby nie dominować nad pozostałymi składnikami: łączny koszt kroków w~epizodzie wynosi co najwyżej $0{,}01\cdot T_{\max}$, co dla przyjętych map daje najwyżej $0{,}6$ i~pozostaje mniejsze od nagrody za cel dla każdego $T_{\max} < 1000$.
     \item \textbf{Ogniwo ($+1$):} nagroda pośrednia, która daje agentowi sygnał w~trakcie epizodu, a~nie dopiero na jego końcu. Ogniwa są jednorazowe, więc nie da się wielokrotnie zbierać tej samej nagrody.
     \item \textbf{Otwarcie bramy ($+2$):} nagroda za kamień milowy, wzmacniająca sygnał o~strukturze zadania; przyznawana jeden raz.
     \item \textbf{Cel ($+10$):} dominująca nagroda, większa od sumy nagród pośrednich ($M\cdot 1 + 2 = 6$ dla $M=4$), aby dotarcie do celu zawsze było opłacalniejsze niż samo zbieranie ogniw.
     \item \textbf{Pułapka lub rozładowanie ($-10$):} kara symetryczna do nagrody za cel, wyraźnie gorsza niż jakikolwiek wynik pośredni.
 \end{itemize}
 
-Ograniczenia twarde to ściany, zamknięta brama oraz limit baterii (jej wyczerpanie kończy epizod). Ograniczeniem miękkim jest kara za krok. Wstępnie dostrzegam jedno ryzyko niepożądanego zachowania: skoro przekroczenie limitu kroków kosztuje najwyżej około $-2$, a~pułapka $-10$, agent może uznać bezpieczne krążenie po mapie za bardziej opłacalne niż droga do celu prowadząca obok pułapek. Zostanie to sprawdzone w~testach, a~w~razie potrzeby wprowadzę karę za przekroczenie limitu kroków. Jako wariant eksperymentalny planuję również potencjałowy shaping nagrody (np. potencjał oparty na odległości do najbliższego niezebranego ogniwa lub celu) i~porównanie go z~wersją bez shapingu.
+Ograniczenia twarde to ściany, zamknięta brama oraz limit baterii (jej wyczerpanie kończy epizod). Ograniczeniem miękkim jest kara za krok. Wstępnie dostrzegam jedno ryzyko niepożądanego zachowania: skoro przekroczenie limitu kroków kosztuje najwyżej $-0{,}6$, a~pułapka $-10$, agent może uznać bezpieczne krążenie po mapie za bardziej opłacalne niż droga do celu prowadząca obok pułapek. Na mapie \texttt{easy} jest to szczególnie możliwe, ponieważ agent stojący na stacji ładowania i~uderzający w~sąsiednią ścianę nie zmienia pozycji, a~jego bateria jest odnawiana w~każdym kroku, więc może bezpiecznie przeczekać do końca limitu. Zostanie to sprawdzone w~testach, a~w~razie potrzeby wprowadzę karę za przekroczenie limitu kroków. Jako wariant eksperymentalny planuję również potencjałowy shaping nagrody (np. potencjał oparty na odległości do najbliższego niezebranego ogniwa lub celu) i~porównanie go z~wersją bez shapingu.
 
 \subsection{Warunki zakończenia epizodu}
 
@@ -156,7 +178,7 @@ Epizod kończy się w~jednej z~następujących sytuacji (sprawdzane w~podanej ko
     \item \textbf{sukces:} agent wchodzi na pole celu (\textit{terminated}),
     \item \textbf{porażka -- pułapka:} agent wchodzi na pole pułapki (\textit{terminated}),
     \item \textbf{porażka -- rozładowanie:} bateria spada do 0 poza stacją ładowania i~poza celem (\textit{terminated}),
-    \item \textbf{limit kroków:} przekroczenie $T_{\max}=200$ kroków (\textit{truncated}, bez dodatkowej kary w~podstawowej wersji nagrody).
+    \item \textbf{limit kroków:} przekroczenie limitu $T_{\max}$ kroków, ustalanego osobno dla każdej mapy w~tabeli map (\textit{truncated}, bez dodatkowej kary w~podstawowej wersji nagrody).
 \end{itemize}
 Rozróżnienie \textit{terminated}/\textit{truncated} jest istotne dla algorytmów uczących się: przerwanie z~powodu limitu czasu nie jest stanem terminalnym i~nie powinno obcinać wartości następnego stanu przy aktualizacji.
 
@@ -164,8 +186,9 @@ Rozróżnienie \textit{terminated}/\textit{truncated} jest istotne dla algorytm�
 
 \begin{itemize}
     \item Środowisko jest deterministyczne, w~pełni obserwowalne i~dyskretne. Brak jest zdarzeń losowych i~ruchomych przeszkód w~wersji podstawowej.
+    \item Na mapie znajduje się co najwyżej jedna brama. Jej brak oznacza $N=0$; jeśli jest obecna, wymagane jest $1 \le N \le M$.
     \item Zużycie energii jest stałe (1 jednostka na krok) i~nie zależy od akcji ani od pola. Ruch bez efektu (ściana) również zużywa energię.
-    \item Liczba ogniw $M$ jest niewielka (wstępnie $M=4$), co utrzymuje rozmiar tablicy Q w~granicach kilkudziesięciu tysięcy stanów.
+    \item Liczba ogniw $M$ jest niewielka (obecnie $M\le3$, docelowo najwyżej $M=4$), co utrzymuje rozmiar tablicy Q w~granicach kilkudziesięciu tysięcy stanów. Dla mapy \texttt{easy} jest to $63 \cdot 9 \cdot 8 = 4\,536$ stanów (licząc także pola ścian).
     \item Tablica Q nie uogólnia między mapami: dla każdej mapy uczony jest osobny agent. Uogólnianie badane jest tylko w~wariancie DQN.
     \item W~środowisku działa jeden agent; nie uwzględniono innych agentów, przeszkód dynamicznych ani szumu w~ruchu.
 \end{itemize}

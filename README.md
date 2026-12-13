@@ -16,6 +16,12 @@ w odpowiednim momencie się doładować, ominąć pułapki i dotrzeć do celu.
 - **Nagroda:** kara za krok, nagrody za ogniwo, otwarcie bramy i cel, kara za pułapkę lub rozładowanie
 - **Koniec epizodu:** cel, pułapka, bateria 0, limit kroków
 
+## Mapy
+| Mapa | Rozmiar | Ogniwa M | Wymagane N | B_max | T_max | Uwagi |
+|------|---------|----------|------------|-------|-------|-------|
+| `test` | 7×5 | 0 | 0 (brama otwarta) | 10 | 30 | mapa kontrolna: cel w 8 krokach, stacja ładowania niepotrzebna |
+| `easy` | 9×7 | 3 | 2 | 8 | 60 | cel osiągalny objazdem (7 kroków) lub przez bramę z doładowaniem (13 kroków) |
+
 ## Plan
 - Środowisko w Gymnasium, kilka map o rosnącej trudności
 - Agenci bazowi: losowy, zachłanny, optimum z programowania dynamicznego
@@ -32,4 +38,4 @@ w odpowiednim momencie się doładować, ominąć pułapki i dotrzeć do celu.
 Instrukcja zostanie uzupełniona po implementacji środowiska.
 
 ## Status
-Etap E1: temat i formalizacja problemu.
+Etap E1: temat i formalizacja problemu (parametry map `test` i `easy` ustalone). Następny krok: parser mapy i środowisko Gymnasium.
