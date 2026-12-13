@@ -265,33 +265,50 @@ Wszyscy agenci dziedziczą po klasie \texttt{Agent} zdefiniowanej w~pliku \textt
 
 \subsection{Agent uczący się}
 
-Należy opisać zastosowany algorytm RL lub DRL, jego parametry oraz sposób implementacji. W przypadku Q-tab należy opisać reprezentację tablicy wartości. W przypadku DRL należy opisać wejścia modelu, wyjścia modelu, architekturę oraz sposób uczenia.
+Jako główny algorytm wybrano tablicowy Q-learning. Przestrzeń stanów jest dyskretna i~mała (rozdział~2), więc wartości akcji można przechowywać dokładnie, bez aproksymacji. Agent zostanie zaimplementowany jako klasa dziedzicząca po \texttt{Agent} i~będzie uczony tą samą pętlą \texttt{run\_episode} w~trybie \texttt{train=True}.
+
+\paragraph{Reprezentacja tablicy Q.} Tablica Q jest tablicą \texttt{numpy} o~wymiarach
+$W \times H \times (B_{\max}{+}1) \times 2^M \times 4$, indeksowaną stanem $(x, y, b, m)$ odczytanym z~obserwacji (bity ogniw składane są w~liczbę $m$) oraz akcją. Dla mapy \texttt{easy} daje to $9 \cdot 7 \cdot 9 \cdot 8 \cdot 4 = 18\,144$ wartości, a~dla mapy \texttt{test} $7 \cdot 5 \cdot 11 \cdot 1 \cdot 4 = 1\,540$. Tablica inicjalizowana jest zerami. Dla każdej mapy uczony jest osobny agent.
+
+\paragraph{Reguła aktualizacji.} Po każdym kroku agent aktualizuje wartość wykonanej akcji:
+\begin{equation}
+    Q(s_t, a_t) \leftarrow Q(s_t, a_t) + \alpha \left[ r_t + \gamma\,(1 - d_t) \max_{a'} Q(s_{t+1}, a') - Q(s_t, a_t) \right],
+\end{equation}
+gdzie $d_t = 1$ tylko wtedy, gdy epizod zakończył się stanem terminalnym (\textit{terminated}). Przy obcięciu przez limit kroków (\textit{truncated}) wartość następnego stanu jest nadal uwzględniana, zgodnie z~uwagą z~rozdziału~2.
+
+\paragraph{Wybór akcji.} W~trakcie uczenia agent wybiera akcję strategią $\varepsilon$-zachłanną: z~prawdopodobieństwem $\varepsilon$ losową, w~przeciwnym razie akcję o~największej wartości $Q$ (remisy rozstrzygane losowo, aby przy zerowej tablicy nie wybierać zawsze akcji 0). Współczynnik $\varepsilon$ maleje liniowo od $1{,}0$ do $0{,}05$ przez pierwsze 80\,\% epizodów uczenia, a~potem pozostaje stały. W~ewaluacji (\texttt{greedy=True}) agent wybiera wyłącznie akcję zachłanną. Losowość agenta pochodzi z~własnego generatora z~ziarnem, tak jak w~agencie losowym.
+
+\paragraph{Parametry bazowe.} $\gamma = 0{,}99$, $\alpha = 0{,}1$, $\varepsilon$: $1{,}0 \to 0{,}05$, 5000 epizodów uczenia na mapę. Wartości te są punktem wyjścia; ich wpływ bada eksperyment E3.
 
 \section{Plan eksperymentów}
 
-Należy opisać eksperymenty zaplanowane w celu oceny działania agenta.
+Zaplanowano trzy eksperymenty. Wszystkie wykorzystują mapy \texttt{test} i~\texttt{easy} oraz tablicowy Q-learning z~parametrami bazowymi, o~ile eksperyment nie zmienia danego parametru.
 
 \begin{center}
-\begin{tabular}{p{0.24\textwidth}p{0.30\textwidth}p{0.30\textwidth}}
+\begin{tabular}{p{0.14\textwidth}p{0.37\textwidth}p{0.37\textwidth}}
 \toprule
 Eksperyment & Co jest zmieniane? & Co jest mierzone? \\
 \midrule
-E1 & Do uzupełnienia & Do uzupełnienia \\
-E2 & Do uzupełnienia & Do uzupełnienia \\
-E3 & Do uzupełnienia & Do uzupełnienia \\
+E1 & agent: Q-learning vs agent losowy (oraz rozwiązanie optymalne z~programowania dynamicznego) & skuteczność, średni zwrot, długość epizodu, struktura porażek, krzywa uczenia \\
+E2 & funkcja nagrody: wersja podstawowa vs z~potencjałowym shapingiem & szybkość uczenia (liczba epizodów do osiągnięcia 90\,\% skuteczności), końcowa skuteczność i~zwrot \\
+E3 & hiperparametry: $\alpha \in \{0{,}1;\ 0{,}5\}$ oraz tempo spadku $\varepsilon$ (do 50\,\% albo do 80\,\% epizodów) & szybkość i~stabilność uczenia, rozrzut wyników między ziarnami \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-W tej sekcji należy wskazać:
-\begin{itemize}
-    \item liczbę epizodów uczenia,
-    \item liczbę powtórzeń eksperymentu albo uzasadnienie braku powtórzeń,
-    \item parametry uczenia,
-    \item metryki oceny,
-    \item warianty środowiska, map lub funkcji nagrody,
-    \item sposób porównania z agentem bazowym.
-\end{itemize}
+\paragraph{Liczba epizodów i~powtórzenia.} Każdy wariant uczony jest przez 5000 epizodów na mapę i~powtarzany dla pięciu ziaren (0--4), tak jak ewaluacja agenta losowego. Pięć powtórzeń pozwala podać średnią i~odchylenie standardowe wyników oraz ocenić, czy różnice między wariantami przekraczają rozrzut wynikający z~losowości eksploracji.
+
+\paragraph{Parametry uczenia.} Parametry bazowe: $\gamma = 0{,}99$, $\alpha = 0{,}1$, $\varepsilon$ malejące liniowo od $1{,}0$ do $0{,}05$ przez 80\,\% epizodów. W~E3 zmieniany jest zawsze jeden parametr, a~pozostałe mają wartości bazowe.
+
+\paragraph{Metryki.} Podstawowe metryki to skuteczność (odsetek epizodów zakończonych celem), średni zwrot i~średnia długość epizodu, a~uzupełniające to struktura porażek (pułapka, rozładowanie, limit kroków), liczba ładowań i~liczba zebranych ogniw. Metryki liczone są funkcją \texttt{summarize} na epizodach ewaluacyjnych.
+
+\paragraph{Przebieg ewaluacji.} Co 250 epizodów uczenia agent jest oceniany w~trybie zachłannym na 100 epizodach, bez aktualizacji tablicy Q. Z~tych pomiarów powstaje krzywa uczenia (skuteczność i~średni zwrot w~funkcji liczby epizodów uczenia). Wynikiem końcowym jest ewaluacja po zakończeniu uczenia. Ponieważ środowisko jest deterministyczne, a~polityka zachłanna również, epizody ewaluacyjne dla danego agenta są identyczne; 100 epizodów zachowano dla zgodności z~protokołem i~na wypadek dodania losowości do środowiska.
+
+\paragraph{Warianty nagrody.} W~E2 do nagrody podstawowej dodawany jest składnik $F(s, s') = \gamma\,\Phi(s') - \Phi(s)$, gdzie potencjał $\Phi$ jest ujemną, przeskalowaną odległością (wyznaczoną przeszukiwaniem wszerz po polach przechodnich) do najbliższego niezebranego ogniwa, a~po spełnieniu warunku bramy do celu. W~stanach terminalnych przyjmuje się $\Phi = 0$. Shaping potencjałowy nie zmienia optymalnej polityki, więc ewentualna różnica powinna dotyczyć tylko szybkości uczenia. Jeżeli w~E1 okaże się, że agent wybiera krążenie do limitu kroków (rozdział~2), dodatkowym wariantem będzie kara za przekroczenie limitu.
+
+\paragraph{Porównanie z~agentem bazowym.} Wyniki agenta uczącego się porównywane są z~agentem losowym (dolna granica, rozdział~4) oraz z~rozwiązaniem optymalnym (górna granica: zwrot $13{,}87$ na mapie \texttt{easy} i~$9{,}92$ na mapie \texttt{test}, wyznaczone w~rozdziale~2 i~potwierdzone testami). Miarą jakości polityki jest odsetek tego przedziału, który agent osiąga. Wszystkie wyniki zapisywane są do katalogu \texttt{results/} w~tym samym formacie co wyniki bazowe.
+
+\paragraph{Rozszerzenia.} Poza minimalnym zakresem projektu przewidziano agenta DQN i~eksperyment z~uogólnianiem na losowo generowane mapy. Zostaną one zrealizowane, jeżeli pozwoli na to czas.
 
 \section{Wyniki}
 

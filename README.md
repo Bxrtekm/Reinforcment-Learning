@@ -25,8 +25,18 @@ w odpowiednim momencie się doładować, ominąć pułapki i dotrzeć do celu.
 ## Plan
 - Środowisko w Gymnasium, kilka map o rosnącej trudności
 - Agenci bazowi: losowy, zachłanny, optimum z programowania dynamicznego
-- Agenci uczący się: Q-learning tablicowy i DQN
-- Eksperymenty: warianty nagrody (z shapingiem i bez), hiperparametry, uogólnianie na losowe mapy
+- Agent uczący się: Q-learning tablicowy (γ = 0,99, α = 0,1, ε 1,0 → 0,05 przez 80% epizodów,
+  5000 epizodów uczenia na mapę, 5 ziaren); rozszerzenie: DQN
+
+## Plan eksperymentów
+| | Co jest zmieniane | Co jest mierzone |
+|---|---|---|
+| E1 | Q-learning vs agent losowy (i optimum z DP) | skuteczność, średni zwrot, długość, struktura porażek, krzywa uczenia |
+| E2 | nagroda podstawowa vs z potencjałowym shapingiem | epizody do 90% skuteczności, końcowy wynik |
+| E3 | α ∈ {0,1; 0,5}, tempo spadku ε (50% / 80% epizodów) | szybkość i stabilność uczenia, rozrzut między ziarnami |
+
+Ewaluacja zachłanna co 250 epizodów uczenia (100 epizodów). Punkty odniesienia:
+agent losowy (dolna granica) i zwrot optymalny 13,87 (`easy`) / 9,92 (`test`).
 
 ## Struktura repozytorium
 ```
@@ -101,5 +111,5 @@ Agent losowy, 5 ziaren × 200 epizodów (średnia ± odchylenie std między ziar
 
 ## Status
 Etap E2: środowisko zaimplementowane i przetestowane, agent losowy oceniony,
-wyniki bazowe zapisane w `results/`. W przygotowaniu: agenci bazowi zachłanny
-i z programowania dynamicznego oraz plan eksperymentów.
+wyniki bazowe zapisane w `results/`. Plan eksperymentów opisany w raporcie.
+W przygotowaniu: agent Q-learning, agenci bazowi zachłanny i z programowania dynamicznego.
