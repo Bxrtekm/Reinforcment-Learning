@@ -39,7 +39,7 @@ class StepResult:
     events: list = field(default_factory=list)
 
 class CourierEnv(gym.Env):
-    metadata = {"render_modes": ["ansi", "human"]}
+    metadata = {"render_modes": ["ansi", "human"], "render_fps": 4}
 
     @classmethod
     def from_spec(
@@ -231,3 +231,20 @@ class CourierEnv(gym.Env):
         if self.render_mode == "human":
             self.render()
         return self._obs(), reward, res.terminated, truncated, self._info(outcome, res.events)
+
+    def render(self):
+        x, y, b, mask = self.state
+        grid = [row[:] for row in self.rows]
+        for (cx, cy), i in self.cell_index.items():
+            if mask >> i & 1:
+                grid[cy][cx] = "."
+        if self.gate_open(mask):
+            grid = [["/" if ch == "G" else ch for ch in row] for row in grid]
+        grid[self.start[1]][self.start[0]] = "." if (x, y) != self.start else grid[y][x]
+        grid[y][x] = "@"
+        text = "\n".join("".join(r) for r in grid)
+        text += f"\nkrok {self.steps}/{self.max_steps}  bateria {b}/{self.B}  ogniwa {bin(mask).count('1')}/{self.N}"
+        if self.render_mode == "human":
+            print(text + "\n")
+            return None  # konwencja Gymnasium: tryb human tylko rysuje
+        return text
